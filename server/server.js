@@ -1,3 +1,55 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { connectDB } from "./config/db.js";
+import { seed } from "./seed/seed.js";
+import authRoutes from "./routes/auth.js";
+import employeeRoutes from "./routes/employees.js";
+import attendanceRoutes from "./routes/attendance.js";
+import leaveRoutes from "./routes/leaves.js";
+import expenseRoutes from "./routes/expenses.js";
+import taskRoutes from "./routes/tasks.js";
+import dashboardRoutes from "./routes/dashboard.js";
+import reportRoutes from "./routes/reports.js";
+import masterRoutes from "./routes/masters.js";
+import advanceRoutes from "./routes/advances.js";
+import payrollRoutes from "./routes/payroll.js";
+
+process.env.JWT_SECRET ||= "kp-industries-dev-secret";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+app.use(cors());
+app.use(express.json({ limit: "2mb" }));
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+
+app.get("/api/health", (_req, res) => {
+  res.json({
+    ok: true,
+    name: "KP Industries EMS",
+    company: "KP Technologies",
+    db: app.locals.dbMode || "starting",
+  });
+});
+
+app.use("/api/auth", authRoutes);
+app.use("/api/employees", employeeRoutes);
+app.use("/api/attendance", attendanceRoutes);
+app.use("/api/leaves", leaveRoutes);
+app.use("/api/expenses", expenseRoutes);
+app.use("/api/tasks", taskRoutes);
+app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/reports", reportRoutes);
+app.use("/api/masters", masterRoutes);
+app.use("/api/advances", advanceRoutes);
+app.use("/api/payroll", payrollRoutes);
+
 const candidateDistPaths = [
   path.resolve(__dirname, "../client/dist"),
   path.resolve(__dirname, "client/dist"),
@@ -22,3 +74,26 @@ if (clientDistPath) {
     candidateDistPaths,
   );
 }
+
+app.use((error, _req, res, _next) => {
+  if (error?.code === "LIMIT_FILE_SIZE") {
+    return res.status(400).json({ message: "File exceeds the 5MB limit" });
+  }
+  if (error?.message === "INVALID_FILE_TYPE") {
+    return res
+      .status(400)
+      .json({ message: "Only images and PDF files are allowed" });
+  }
+  console.error(error);
+  res
+    .status(error.status || 500)
+    .json({ message: error.message || "Server error" });
+});
+
+const db = await connectDB();
+app.locals.dbMode = db.mode;
+await seed();
+
+app.listen(PORT, () => {
+  console.log(`KP Industries API listening on http://localhost:${PORT}`);
+});
