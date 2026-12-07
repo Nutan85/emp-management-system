@@ -1,0 +1,124 @@
+import { Router } from 'express';
+import User from '../models/User.js';
+import Attendance from '../models/Attendance.js';
+import Leave from '../models/Leave.js';
+import Expense from '../models/Expense.js';
+import Master from '../models/Master.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { startOfDay } from '../utils/time.js';
+
+const router = Router();
+router.use(requireAuth, requireAdmin);
+
+router.get('/filters', async (_req, res, next) => {
+  try {
+    const [employees, masters] = await Promise.all([
+      User.find({ role: 'employee' }).sort({ name: 1 }).select('name employeeId'),
+      Master.find({ isActive: true }),
+    ]);
+    const names = (type) => masters.filter((item) => item.type === type).map((item) => item.name);
+    const codes = (type) =>
+      masters.filter((item) => item.type === 'biometric-device').map((item) => item.code || item.name);
+    res.json({
+      employees,
+      branches: names('branch'),
+      departments: names('department'),
+      devices: [...new Set(codes('biometric-device').filter(Boolean))],
+      templates: names('salary-template'),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/', async (req, res, next) => {
+  try {
+    const reportType = String(req.query.reportType || 'employeewise-deduction');
+    const filter = { role: 'employee' };
+    if (req.query.employeeId) filter._id = req.query.employeeId;
+    if (req.query.branch) filter.branch = req.query.branch;
+    if (req.query.department) filter.department = req.query.department;
+    if (req.query.biometricDevice) filter.biometricDevice = req.query.biometricDevice;
+    if (req.query.salaryTemplate) filter.salaryTemplate = req.query.salaryTemplate;
+    const employees = await User.find(filter).sort({ employeeId: 1 });
+    const ids = employees.map((employee) => employee._id);
+
+    if (reportType === 'attendance-summary') {
+      const since = startOfDay(new Date());
+      since.setDate(since.getDate() - 30);
+      const logs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: since } });
+      const rows = employees.map((employee) => {
+        const mine = logs.filter((log) => String(log.employeeId) === String(employee._id));
+        return {
+          employeeId: employee.employeeId,
+          name: employee.name,
+          branch: employee.branch,
+          department: employee.department,
+          present: mine.filter((log) => log.status === 'Present').length,
+          absent: mine.filter((log) => log.status === 'Absent').length,
+          halfDay: mine.filter((log) => log.status === 'Half Day').length,
+          late: mine.filter((log) => log.status === 'Late Commers').length,
+          onLeave: mine.filter((log) => log.status === 'On Leave').length,
+        };
+      });
+      return res.json({ reportType, rows });
+    }
+
+    if (reportType === 'leave-summary') {
+      const leaves = await Leave.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 });
+      const rows = leaves.map((leave) => {
+        const employee = employees.find((item) => String(item._id) === String(leave.employeeId));
+        return {
+          employeeId: employee?.employeeId,
+          name: employee?.name,
+          department: employee?.department,
+          leaveType: leave.leaveType,
+          startDate: leave.startDate,
+          endDate: leave.endDate,
+          status: leave.status,
+          reason: leave.reason,
+        };
+      });
+      return res.json({ reportType, rows });
+    }
+
+    if (reportType === 'expense-summary') {
+      const expenses = await Expense.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 });
+      const rows = expenses.map((expense) => {
+        const employee = employees.find((item) => String(item._id) === String(expense.employeeId));
+        return {
+          employeeId: employee?.employeeId,
+          name: employee?.name,
+          category: expense.category,
+          expenseDate: expense.expenseDate,
+          specialApproval: expense.specialApproval,
+          amount: expense.amount,
+          status: expense.status,
+          description: expense.description,
+        };
+      });
+      return res.json({ reportType, rows });
+    }
+
+    const rows = employees.map((employee) => ({
+      employeeId: employee.employeeId,
+      name: employee.name,
+      designation: employee.designation,
+      branch: employee.branch,
+      department: employee.department,
+      biometricDevice: employee.biometricDevice,
+      salaryTemplate: employee.salaryTemplate,
+      payable: employee.salary,
+      oldBalance: employee.oldBalance,
+      deduction: employee.deduction,
+      loan: employee.loan,
+      netPayable: employee.balance,
+      status: employee.status,
+    }));
+    res.json({ reportType: 'employeewise-deduction', rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;
